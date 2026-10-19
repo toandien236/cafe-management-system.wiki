@@ -9,8 +9,8 @@ Mocha & Miso là website giới thiệu quán cà phê và bộ công cụ vận
 ### Hiện trạng backend — cần lưu ý
 
 - Cổng quản trị dùng Firebase Authentication và Cloud Firestore cho đặt bàn, đơn và doanh thu.
-- Website đặt bàn, gọi món QR, kho và nhân sự hiện dùng Supabase Auth/PostgreSQL.
-- Hai backend **chưa đồng bộ**: đặt bàn/đơn mới tạo trong Supabase không tự xuất hiện trong dashboard Firestore và ngược lại.
+- Website đặt bàn, kho và nhân sự hiện dùng Supabase Auth/PostgreSQL; gọi món QR ghi đơn vào Firestore, cùng nguồn với dashboard đơn/doanh thu.
+- Hai backend **chưa đồng bộ**: đặt bàn mới tạo trong Supabase không tự xuất hiện trong dashboard Firestore.
 - Migration Firestore → Supabase có script và SQL chuẩn bị, nhưng chưa được chạy/đối soát trên dữ liệu thật.
 - Cấu hình dịch vụ, Rules/RLS và quyền truy cập production cần được xác minh trước khi coi các luồng cloud sẵn sàng vận hành.
 
@@ -40,9 +40,11 @@ Không dùng tài liệu wiki cũ, dữ liệu mẫu hoặc dữ liệu đang hi
 
 1. QR mở trang theo số bàn, ví dụ `order.html?table=01`.
 2. Khách chọn món và số lượng, thêm ghi chú rồi gửi đơn.
-3. Trang QR gọi RPC Supabase `create_order`; server xác minh bàn, mặt hàng/giá và tự tính tổng tiền.
-4. Dashboard quản trị hiện theo dõi collection Firestore `orders`; đơn mới tạo ở Supabase không tự xuất hiện trong danh sách này.
-5. Trong dashboard Firestore, đánh dấu thanh toán lưu `paymentStatus = paid`, `paidAt` và trạng thái hoàn tất. Doanh thu chỉ tính đơn đã thanh toán, dựa trên thời điểm thanh toán cho tổng ngày/tháng.
+3. Trang QR ghi đơn trực tiếp vào collection Firestore `orders`; mã đơn, bàn, món/giá/tổng, ghi chú và trạng thái ban đầu được tạo phía client.
+4. Dashboard quản trị nghe cùng collection Firestore theo thời gian thực, hiển thị đơn vừa tạo và cho phép cập nhật tiến độ.
+5. Trong dashboard, đánh dấu thanh toán lưu `paymentStatus = paid`, `paidAt` và trạng thái hoàn tất. Doanh thu chỉ tính đơn đã thanh toán, dựa trên thời điểm thanh toán cho tổng ngày/tháng.
+
+**Lưu ý an toàn:** Vì trang QR ghi trực tiếp từ trình duyệt, Rules phải cho phép khách tạo đơn nhưng không cho đọc đơn hay sửa giá/trạng thái/thanh toán. Giá và tổng hiện được tạo ở client, chưa được xác minh lại ở server tin cậy; trước production nên chuyển bước này sang Cloud Function/endpoint và bổ sung chống gửi trùng.
 
 ### Kho và nhân sự
 
@@ -57,13 +59,13 @@ flowchart LR
   Guest[Khách] --> Site[index.html]
   Guest --> QR[order.html]
   Site -->|Đặt bàn| SB[(Supabase)]
-  QR -->|RPC create_order| SB
+  QR -->|Ghi đơn QR| FS[(Firestore orders)]
   Admin[Quản trị viên] --> AdminPage[admin.html]
   AdminPage --> FA[Firebase Auth]
-  AdminPage --> FS[(Firestore reservations / orders)]
+  AdminPage -->|Đặt bàn và đơn| FS2[(Firestore reservations / orders)]
   Inv[Kho] --> SB
   HR[Nhân sự] --> SB
-  SB -. chưa đồng bộ .-> FS
+  SB -. đặt bàn chưa đồng bộ .-> FS2
 ```
 
 | Thành phần | Cấu hình/tham chiếu |
@@ -99,7 +101,7 @@ Trang có thể tải dù chưa cấu hình backend, nhưng thao tác dữ liệ
 
 ## Kiểm thử và phát hành
 
-Các test Node hiện có bao gồm đăng nhập admin Firebase mock, hồ sơ khách, doanh thu, HR Auth, RPC gọi món và mapping migration:
+Các test Node hiện có bao gồm đăng nhập admin Firebase mock, ghi đơn QR Firestore mock, hồ sơ khách, doanh thu, HR Auth và mapping migration:
 
 ```powershell
 node --test

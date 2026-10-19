@@ -9,7 +9,7 @@
 
 Mocha & Miso là website thương hiệu kết hợp bộ công cụ vận hành cho một quán cà phê: khách xem không gian và thực đơn, gửi yêu cầu đặt bàn hoặc gọi món bằng QR tại bàn; người quản lý xử lý đặt bàn, đơn, thanh toán, doanh thu, nguyên liệu, hồ sơ nhân viên, lịch làm, chấm công và lương.
 
-Sản phẩm hiện là ứng dụng web tĩnh sử dụng JavaScript phía trình duyệt. Trạng thái backend đang chuyển đổi dở dang: website đặt bàn, gọi món QR, kho và nhân sự dùng Supabase; cổng quản trị đang dùng Firebase Authentication và Cloud Firestore. Vì vậy đây **chưa phải một hệ thống vận hành end-to-end có dữ liệu thống nhất**: đặt bàn/đơn phát sinh trên Supabase chưa tự xuất hiện trong dashboard Firestore. Việc chọn backend chuẩn, đồng bộ/migration và đối soát dữ liệu là điều kiện trước khi đưa vào vận hành thật.
+Sản phẩm hiện là ứng dụng web tĩnh sử dụng JavaScript phía trình duyệt. Trạng thái backend đang chuyển đổi dở dang: website đặt bàn, kho và nhân sự dùng Supabase; gọi món QR và cổng quản trị đơn/doanh thu dùng Firebase Cloud Firestore. Vì vậy đây **chưa phải một hệ thống vận hành end-to-end có dữ liệu thống nhất**: đặt bàn mới phát sinh trên Supabase chưa tự xuất hiện trong dashboard Firestore. Cần chọn backend chuẩn cho toàn ứng dụng và đối soát dữ liệu trước khi đưa vào vận hành thật.
 
 ## 2. Tầm nhìn sản phẩm
 
@@ -114,13 +114,12 @@ flowchart LR
 flowchart TB
   subgraph Current[Hiện tại — backend phân tán]
     Guest[Website khách] -->|Đặt bàn| S1[(Supabase)]
-    QR[Trang gọi món QR] -->|RPC create_order| S2[(Supabase)]
+    QR[Trang gọi món QR] -->|Tạo đơn trực tiếp| FDB[(Cloud Firestore)]
     Inv[Quản lý kho] --> S3[(Supabase)]
     HR[HR và chấm công] --> S4[(Supabase)]
     Admin[Cổng quản trị] --> FA[Firebase Auth]
-    Admin --> FDB[(Cloud Firestore)]
+    Admin --> FDB
     S1 -. Không tự đồng bộ .-> FDB
-    S2 -. Không tự đồng bộ .-> FDB
   end
   subgraph Target[Mục tiêu — một nguồn dữ liệu có thẩm quyền]
     Web[Website / QR / Admin / Kho / HR] --> API[Backend chuẩn + quy tắc phân quyền]
@@ -145,7 +144,7 @@ flowchart TB
 | WEB-04 | P1 | Mục hết món/ngừng bán không được khách thêm vào giỏ hoặc gửi thành đơn. |
 | WEB-05 | P1 | Nội dung và liên hệ phải cấu hình được; dữ liệu demo/địa chỉ mẫu không được nhầm là thông tin vận hành thật. |
 
-**Hiện trạng:** trang marketing có nội dung thương hiệu và danh mục; trang QR dùng danh sách món tĩnh trong `js/order.js`, trong khi SQL Supabase cũng có `menu_items`. Yêu cầu P0 là thống nhất menu/giá giữa màn hình khách và nguồn xác thực tại server.
+**Hiện trạng:** trang marketing có nội dung thương hiệu và danh mục; trang QR dùng danh sách món tĩnh trong `js/order.js`. SQL Supabase cũng có `menu_items`, nhưng đây không phải nguồn cho QR hiện tại. Yêu cầu P0 là thống nhất menu/giá giữa màn hình khách và nguồn xác thực tại server.
 
 ### 6.2 Đặt bàn
 
@@ -175,6 +174,8 @@ flowchart TB
 | ORD-08 | P0 | Thanh toán độc lập với trạng thái món; chỉ đơn `paid` được tính doanh thu; lưu thời điểm thanh toán. |
 | ORD-09 | P1 | Chống tạo đơn trùng khi khách nhấn gửi nhiều lần hoặc retry sau timeout; thao tác phải có idempotency key phía server. |
 | ORD-10 | P1 | Mục tiêu: cập nhật trạng thái gần thời gian thực và có thông báo cho nhân viên; hiện giao diện gọi món chỉ xác nhận đã gửi, chưa có theo dõi trạng thái cho khách. |
+
+**Hiện trạng cần lưu ý:** `js/order.js` ghi trực tiếp document vào Firestore collection `orders`, gồm tên món, giá và tổng do trình duyệt tạo; `admin.js` nghe cùng collection. Vì vậy order QR không phụ thuộc Supabase, nhưng giá/tổng hiện chưa được tái xác minh bởi server tin cậy và Firestore Rules phải chặn khách đọc đơn hoặc sửa trạng thái/thanh toán. ORD-04/ORD-09 là tiêu chí mục tiêu cần hoàn thiện bằng Cloud Function/endpoint, Rules phù hợp và cơ chế chống gửi trùng trước khi coi luồng an toàn cho production.
 
 ### 6.4 Quản trị, doanh thu và chăm sóc khách
 
@@ -346,7 +347,8 @@ Biểu đồ thể hiện mô hình nghiệp vụ mục tiêu; bảng/collection
 | Vấn đề | Tác động | Hướng xử lý |
 |---|---|---|
 | Firebase/Supabase đang chia luồng | Đặt bàn/đơn bị phân mảnh; doanh thu dashboard thiếu giao dịch mới | Chọn backend chuẩn; sau đó chuyển luồng và đối soát trước khi tắt nguồn cũ |
-| Cấu hình Supabase anon key/schema chưa được xác nhận live | Website, QR, kho hoặc HR có thể báo lỗi/mất tính năng | Thiết lập môi trường staging, kiểm tra schema/RLS bằng tài khoản anon và admin |
+| Cấu hình Supabase anon key/schema chưa được xác nhận live | Website đặt bàn, kho hoặc HR có thể báo lỗi/mất tính năng | Thiết lập môi trường staging, kiểm tra schema/RLS bằng tài khoản anon và admin |
+| QR ghi trực tiếp giá/tổng từ trình duyệt vào Firestore | Payload giả mạo có thể làm sai giá trị đơn nếu Firestore Rules chỉ kiểm tra quyền ghi | Chuyển việc tra menu/tính tổng/giới hạn số lượng sang backend tin cậy; kiểm thử Rules bằng tài khoản khách |
 | Menu QR hiện tĩnh, backend dùng `menu_items` | Món/giá hiển thị có thể khác giá server hoặc món không tồn tại | Dùng menu đọc từ nguồn backend; giữ server là nguồn giá cuối |
 | EmailJS chạy từ client | Email có thể lỗi/được gửi trùng; không nên là điều kiện giao dịch | Tách trạng thái email khỏi đặt bàn; cân nhắc worker/backend và idempotency |
 | LocalStorage fallback của hồ sơ nhân viên | Dữ liệu có thể chỉ nằm trên một trình duyệt hoặc xung đột khi đồng bộ | Hiển thị chế độ offline rõ ràng; có queue, version/conflict policy, không dùng cho dữ liệu nhạy cảm |
@@ -380,14 +382,14 @@ flowchart LR
 ### Giai đoạn 0 — Chốt baseline và cấu hình (P0)
 
 - Xác nhận thông tin quán, backend mục tiêu, môi trường development/staging/production.
-- Kiểm tra Firebase Auth, Firestore Rules, Supabase URL/anon key, schema/RLS và EmailJS.
+- Kiểm tra Firebase Auth, Firestore Rules cho đặt đơn khách, Supabase URL/anon key, schema/RLS và EmailJS.
 - Chụp số lượng/bản sao lưu nguồn trước mọi thay đổi; lập danh sách dữ liệu demo và thật.
 - Kết quả: quyết định kiến trúc được ghi nhận; checklist cấu hình không chứa bí mật.
 
 ### Giai đoạn 1 — Hợp nhất dữ liệu/backend (P0)
 
 - Chuẩn hóa schema/menu/trạng thái; chuyển luồng đặt bàn, QR, dashboard về cùng backend.
-- Chạy migration Firestore→Supabase chỉ sau backup, dry-run và xác nhận quyền; nhập `reservations`/`orders`, đối soát ID nguồn/số tiền/số lượng.
+- Chạy migration Firestore→Supabase chỉ sau backup, dry-run và xác nhận quyền; nhập các collection `reservations`/`orders` cần thiết sau khi chốt backend mục tiêu, đối soát ID nguồn/số tiền/số lượng.
 - Kiểm thử RLS/Firestore Rules, chống đơn trùng, timestamp/timezone, thanh toán và doanh thu.
 - Kết quả: không còn hai bản dữ liệu cần nhập thủ công; dashboard có thể đối chiếu tới nguồn giao dịch.
 
@@ -425,13 +427,13 @@ Trong repository có các test Node cho `admin-auth`, `customer-care`, `table-or
 
 ### Tham chiếu trong repository
 
-- [README](https://github.com/toandien236/cafe-management-system/blob/main/README.md) — tính năng, chạy local và cấu hình hiện tại.
-- [Kiến trúc](https://github.com/toandien236/cafe-management-system/blob/main/docs/architecture.md) — phân chia backend và luồng dữ liệu.
-- [Cổng quản trị](https://github.com/toandien236/cafe-management-system/blob/main/admin.html) và [logic dashboard](https://github.com/toandien236/cafe-management-system/blob/main/admin.js).
-- [Website khách](https://github.com/toandien236/cafe-management-system/blob/main/index.html), [xử lý đặt bàn](https://github.com/toandien236/cafe-management-system/blob/main/js/main.js), [gọi món QR](https://github.com/toandien236/cafe-management-system/blob/main/order.html), [logic gọi món](https://github.com/toandien236/cafe-management-system/blob/main/js/order.js).
-- [Quản lý kho](https://github.com/toandien236/cafe-management-system/blob/main/inventory.html), [logic kho](https://github.com/toandien236/cafe-management-system/blob/main/js/inventory.js).
-- [Quản lý nhân sự](https://github.com/toandien236/cafe-management-system/blob/main/hr.html), [hồ sơ nhân viên](https://github.com/toandien236/cafe-management-system/blob/main/employee-management.js), [ca/chấm công/lương](https://github.com/toandien236/cafe-management-system/blob/main/staff-operations.js).
-- [Schema Supabase](https://github.com/toandien236/cafe-management-system/blob/main/database/supabase-schema.sql), [migration RLS/RPC](https://github.com/toandien236/cafe-management-system/blob/main/database/firebase-to-supabase.sql), [schema HR](https://github.com/toandien236/cafe-management-system/blob/main/employee-hr.sql).
+- [README](../README.md) — tính năng, chạy local và cấu hình hiện tại.
+- [Kiến trúc](./architecture.md) — phân chia backend và luồng dữ liệu.
+- [Cổng quản trị](../admin.html) và [logic dashboard](../admin.js).
+- [Website khách](../index.html), [xử lý đặt bàn](../js/main.js), [gọi món QR](../order.html), [logic gọi món](../js/order.js).
+- [Quản lý kho](../inventory.html), [logic kho](../js/inventory.js).
+- [Quản lý nhân sự](../hr.html), [hồ sơ nhân viên](../employee-management.js), [ca/chấm công/lương](../staff-operations.js).
+- [Schema Supabase](../database/supabase-schema.sql), [migration RLS/RPC](../database/firebase-to-supabase.sql), [schema HR](../employee-hr.sql).
 
 ---
 
